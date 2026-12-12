@@ -11,39 +11,38 @@ def get_pipeline():
     return _pipeline
 
 def extract_best_sentences(question: str, chunks: list) -> str:
-    """Умный поиск предложений по ключевым словам (если GigaChat заблокирован)"""
-    # Ключевые слова из вопроса
     keywords = [w.lower() for w in re.findall(r'\w+', question) if len(w) > 3]
-    if not keywords:
-        keywords = ["перевод", "бюджет", "условия"]
-        
     all_sentences = []
-    for c in chunks[:4]: # Берем первые 4 чанка
+    
+    # Черный список слов, которые встречаются в листах согласования и подписях
+    blacklist = ["согласовано", "утверждаю", "подпись", "директор", "заместитель", "председатель", "профком", "фз от", "наименование"]
+    
+    for c in chunks[:4]:
         text = c.get("text", "")
-        # Убираем пустые строки и склеиваем
         text = " ".join(text.split())
-        # Разбиваем на предложения
         sentences = re.split(r'(?<=[.!?])\s+', text)
         for s in sentences:
             s_lower = s.lower()
-            # Пропускаем бланки и мусор
-            if "____" in s or "Приложение" in s or "Форма заявления" in s or len(s) < 30:
-                continue
-            # Считаем совпадения
-            score = sum(1 for kw in keywords if kw in s_lower)
+            
+            # 1. Пропускаем мусор
+            if any(b in s_lower for b in blacklist): continue
+            if "____" in s or "Приложение" in s or "Форма заявления" in s or len(s) < 30: continue
+            # 2. Пропускаем строки, где много дат (например, 30.03.2026)
+            if len(re.findall(r'\d{2}\.\d{2}\.\d{4}', s)) > 0: continue
+            
+            # 3. Ищем совпадения по корням слов
+            score = sum(1 for kw in keywords if kw[:4] in s_lower)
+            
             if score > 0:
                 all_sentences.append((score, s.strip()))
                 
-    # Сортируем по релевантности
     all_sentences.sort(key=lambda x: x[0], reverse=True)
+    best = [s[1] for s in all_sentences[:4]]
     
-    # Берем топ-5 предложений
-    best = [s[1] for s in all_sentences[:5]]
-    
-    if not best:
-        return "В документе есть информация по этому вопросу, но она оформлена в виде таблицы или бланка."
+    if best:
+        return "\n\n".join([f"• {s}" for s in best])
         
-    return "\n\n".join([f"• {s}" for s in best])
+    return None # Если чистого текста нет, возвращаем ничего
 
 def get_answer(question: str, top_k: int = 6) -> dict:
     pipeline = get_pipeline()
@@ -52,27 +51,26 @@ def get_answer(question: str, top_k: int = 6) -> dict:
     chunks = result.get("chunks", [])
 
     answer_lower = answer.lower()
-    
     filter_phrases = [
-        "не обладает собственным мнением",
-        "чувствительные темы",
-        "временно ограничены",
-        "некорректные ответы",
-        "неправильного толкования",
-        "открытом доступе"
+        "не обладает собственным мнением", "чувствительные темы", "временно ограничены",
+        "некорректные ответы", "неправильного толкования", "открытом доступе"
     ]
     
     if any(p in answer_lower for p in filter_phrases) and chunks:
-        # GigaChat сработал по фильтру. Запускаем умный экстрактор.
         extracted = extract_best_sentences(question, chunks)
         doc_title = chunks[0].get("metadata", {}).get("document_title", "Документ")
         
-        answer = (
-            f"ℹ️ *Из-за ограничений ИИ-модели (GigaChat), формирую ответ на основе выдержек.*\n\n"
-            f"Согласно документу **«{doc_title}»**:\n\n"
-            f"{extracted}"
-        )
-        no_info = False
+        if extracted:
+            answer = (
+                f"ℹ️ *Из-за ограничений ИИ-модели, формирую ответ на основе выдержек.*\n\n"
+                f"Согласно документу **«{doc_title}»**:\n\n"
+                f"{extracted}"
+            )
+            no_info = False
+        else:
+            # Если нашли только подписи и даты, честно отказываем
+            answer = "В базе знаний нет четкого ответа на этот вопрос. В найденных документах информация представлена только в виде таблиц или бланков."
+            no_info = True
     else:
         no_info = any(p in answer_lower for p in ("нет ответа", "нет информации", "не знаю", "не могу"))
 
