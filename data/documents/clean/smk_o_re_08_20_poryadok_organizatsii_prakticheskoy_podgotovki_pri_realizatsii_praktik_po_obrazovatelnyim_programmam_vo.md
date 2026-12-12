@@ -1,0 +1,2 @@
+# smk-o-re-08-20_poryadok_organizatsii_prakticheskoy_podgotovki_pri_realizatsii_praktik_po_obrazovatelnyim_programmam_vo
+
